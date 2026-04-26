@@ -1,0 +1,44 @@
+{
+  "name": "@amrshbib/react-native-barcode-laser",
+  "version": "0.1.0",
+  "description": "React Native bridge for Android handheld laser/infrared barcode scanners (Sunmi L2s Pro, L3, Zebra, Honeywell, Chainway, Urovo, Generic). Broadcast Intent + Keyboard Wedge support, no camera.",
+  "main": "index.js",
+  "types": "src/types.d.ts",
+  "files": [
+    "index.js",
+    "src",
+    "android/build.gradle",
+    "android/src",
+    "react-native.config.js",
+    "README.md"
+  ],
+  "keywords": [
+    "react-native",
+    "android",
+    "barcode",
+    "scanner",
+    "laser",
+    "sunmi",
+    "zebra",
+    "datawedge",
+    "honeywell",
+    "chainway",
+    "urovo",
+    "pda",
+    "handheld",
+    "broadcast",
+    "intent",
+    "keyboard-wedge"
+  ],
+  "author": "Amr Shbib <amr.shbib@mythings.app>",
+  "license": "MIT",
+  "peerDependencies": {
+    "react": ">=18.0.0",
+    "react-native": ">=0.70.0"
+  },
+  "react-native": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amrshbib/react-native-barcode-laser"
+  }
+}

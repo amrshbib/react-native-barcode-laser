@@ -39,6 +39,9 @@
   "react-native": "index.js",
   "repository": {
     "type": "git",
-    "url": "https://github.com/amrshbib/react-native-barcode-laser"
+    "url": "git+https://github.com/amrshbib/react-native-barcode-laser.git"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

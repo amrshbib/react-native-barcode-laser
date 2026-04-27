@@ -110,6 +110,12 @@ class BarcodeLaser {
     return NativeBarcodeLaser.trigger();
   }
 
+  stopTrigger() {
+    if (Platform.OS !== "android") return Promise.resolve(false);
+    if (typeof NativeBarcodeLaser.stopTrigger !== "function") return Promise.resolve(false);
+    return NativeBarcodeLaser.stopTrigger();
+  }
+
   beep() {
     if (Platform.OS !== "android") return Promise.resolve(false);
     if (typeof NativeBarcodeLaser.beep !== "function") return Promise.resolve(false);

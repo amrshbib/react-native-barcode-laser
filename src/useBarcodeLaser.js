@@ -71,6 +71,16 @@ const useBarcodeLaser = (options = {}) => {
     return res;
   }, []);
 
+  const scan = useCallback(async () => {
+    return new Promise((resolve) => {
+      const sub = BarcodeLaser.addListener((event) => {
+        sub.remove();
+        resolve(event);
+      });
+      BarcodeLaser.trigger();
+    });
+  }, []);
+
   return {
     available,
     started,
@@ -78,7 +88,9 @@ const useBarcodeLaser = (options = {}) => {
     error,
     start,
     stop,
+    scan,
     trigger: BarcodeLaser.trigger.bind(BarcodeLaser),
+    stopTrigger: BarcodeLaser.stopTrigger.bind(BarcodeLaser),
     beep: BarcodeLaser.beep.bind(BarcodeLaser),
     vibrate: BarcodeLaser.vibrate.bind(BarcodeLaser),
     injectScan: BarcodeLaser.injectScan.bind(BarcodeLaser),

@@ -11,6 +11,12 @@ import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
+import android.view.KeyEvent
+import android.view.Window
+import android.content.ServiceConnection
+import android.content.ComponentName
+import android.os.IBinder
+import com.sunmi.scanner.IScanInterface
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
@@ -67,6 +73,21 @@ class BarcodeLaserModule(private val reactContext: ReactApplicationContext) :
     private var registered = false
     private var listenerCount = 0
 
+    private var originalCallback: Window.Callback? = null
+    private var isIntercepting = false
+
+    private var scanInterface: IScanInterface? = null
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            scanInterface = IScanInterface.Stub.asInterface(service)
+            Log.d(TAG, "Sunmi Scanner Service Connected")
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            scanInterface = null
+            Log.d(TAG, "Sunmi Scanner Service Disconnected")
+        }
+    }
+
     private var mode: String = "broadcast"
     private var actions: List<String> = DEFAULT_ACTIONS
     private var extras: List<String> = DEFAULT_EXTRAS
@@ -83,6 +104,22 @@ class BarcodeLaserModule(private val reactContext: ReactApplicationContext) :
 
     init {
         reactContext.addLifecycleEventListener(this)
+        bindSunmiService()
+    }
+
+    private fun bindSunmiService() {
+        try {
+            val intent = Intent()
+            intent.setPackage("com.sunmi.scanner")
+            intent.action = "com.sunmi.scanner.IScanInterface"
+            val bound = reactContext.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+            Log.d(TAG, "bindService returned: $bound")
+            if (!bound) {
+                Log.w(TAG, "bindService failed - Sunmi scanner service not found on this device")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to bind Sunmi Scanner Service: ${e.message}")
+        }
     }
 
     override fun onHostResume() {
@@ -93,6 +130,11 @@ class BarcodeLaserModule(private val reactContext: ReactApplicationContext) :
 
     override fun onHostDestroy() {
         unregisterReceiver()
+        try {
+            reactContext.unbindService(serviceConnection)
+        } catch (e: Exception) {
+            // Ignore
+        }
     }
 
     @ReactMethod
@@ -147,17 +189,85 @@ class BarcodeLaserModule(private val reactContext: ReactApplicationContext) :
                 unregisterReceiver()
                 registerReceiver()
             }
+
+            if (mode == "broadcast") {
+                configureHardware()
+            }
+
             promise.resolve(true)
         } catch (e: Throwable) {
             promise.reject("ERR_CONFIGURE", e.message, e)
         }
     }
 
+    private fun configureHardware() {
+        val manufacturer = Build.MANUFACTURER.lowercase()
+        val brand = Build.BRAND.lowercase()
+        val model = Build.MODEL.lowercase()
+        val deviceDesc = "$manufacturer $brand $model"
+
+        if (deviceDesc.contains("sunmi")) {
+            try {
+                // Sunmi: Method 1 - ACTION_SET_CONFIG
+                // out_mode: 0: Keyboard, 1: Broadcast, 2: Keyboard + Broadcast
+                listOf("out_mode" to 1, "advanced_config_enter" to 0, "advanced_config_enter_state" to 0, "advanced_config_tab" to 0, "advanced_config_space" to 0).forEach { (key, value) ->
+                    val intent = Intent("com.sunmi.scanner.ACTION_SET_CONFIG")
+                    intent.putExtra("key", key)
+                    intent.putExtra("value", value)
+                    reactContext.sendBroadcast(intent)
+                }
+
+                // Sunmi: Method 2 - ACTION_BAR_DEVICES_SETTING
+                // type 2: Broadcast mode
+                val intent2 = Intent("com.sunmi.scanner.ACTION_BAR_DEVICES_SETTING")
+                intent2.putExtra("type", 2)
+                reactContext.sendBroadcast(intent2)
+
+                // Sunmi: Method 3 - Disable keyboard output specifically
+                val intent3 = Intent("com.sunmi.scanner.ACTION_SCAN_MODE")
+                intent3.putExtra("mode", 1) // 1 is usually broadcast/developer mode
+                reactContext.sendBroadcast(intent3)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to configure Sunmi scanner hardware: ${e.message}")
+            }
+        }
+
+        if (deviceDesc.contains("zebra") || deviceDesc.contains("symbol") || deviceDesc.contains("motorola")) {
+            try {
+                // Zebra: Disable Keystroke Output
+                val bundle = Bundle().apply {
+                    putString("com.symbol.datawedge.api.SET_CONFIG", "{\"PLUGIN_CONFIG\":{\"PLUGIN_NAME\":\"KEYSTROKE\",\"PARAM_LIST\":{\"keystroke_output_enabled\":\"false\"}}}")
+                }
+                val intent = Intent("com.symbol.datawedge.api.ACTION")
+                intent.putExtra("com.symbol.datawedge.api.SET_CONFIG", bundle)
+                reactContext.sendBroadcast(intent)
+
+                // Zebra: Force Intent Output
+                val bundle2 = Bundle().apply {
+                    putString("com.symbol.datawedge.api.SET_CONFIG", "{\"PLUGIN_CONFIG\":{\"PLUGIN_NAME\":\"INTENT\",\"PARAM_LIST\":{\"intent_output_enabled\":\"true\",\"intent_delivery\":\"2\"}}}")
+                }
+                val intent2 = Intent("com.symbol.datawedge.api.ACTION")
+                intent2.putExtra("com.symbol.datawedge.api.SET_CONFIG", bundle2)
+                reactContext.sendBroadcast(intent2)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to configure Zebra scanner hardware: ${e.message}")
+            }
+        }
+    }
+
     @ReactMethod
     fun start(promise: Promise) {
         try {
+            if (mode == "broadcast") {
+                configureHardware()
+            }
             registerReceiver()
             registered = true
+            
+            reactContext.runOnUiQueueThread {
+                applyKeyInterception()
+            }
+            
             promise.resolve(true)
         } catch (e: Throwable) {
             emitError("ERR_START", e.message ?: "Failed to start scanner")
@@ -170,17 +280,158 @@ class BarcodeLaserModule(private val reactContext: ReactApplicationContext) :
         try {
             unregisterReceiver()
             registered = false
+            
+            reactContext.runOnUiQueueThread {
+                removeKeyInterception()
+            }
+            
             promise.resolve(true)
         } catch (e: Throwable) {
             promise.reject("ERR_STOP", e.message, e)
         }
     }
 
+    private fun applyKeyInterception() {
+        if (isIntercepting) return
+        val activity = reactContext.currentActivity ?: return
+        val window = activity.window
+        val currentCallback = window.callback
+        
+        // Don't wrap if we already did
+        if (currentCallback is KeyInterceptorCallback) return
+        
+        originalCallback = currentCallback
+        window.callback = KeyInterceptorCallback(currentCallback)
+        isIntercepting = true
+    }
+
+    private fun removeKeyInterception() {
+        if (!isIntercepting) return
+        val activity = reactContext.currentActivity ?: return
+        val window = activity.window
+        val currentCallback = window.callback
+        
+        if (currentCallback is KeyInterceptorCallback) {
+            window.callback = currentCallback.original
+        } else if (originalCallback != null) {
+            window.callback = originalCallback
+        }
+        
+        isIntercepting = false
+    }
+
+    private class KeyInterceptorCallback(val original: Window.Callback) : Window.Callback {
+        override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+            if (event != null && (event.keyCode == KeyEvent.KEYCODE_ENTER || 
+                                  event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                                  event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER)) {
+                // Consume the event to prevent accidental clicks
+                return true
+            }
+            return original.dispatchKeyEvent(event)
+        }
+
+        override fun dispatchKeyShortcutEvent(event: KeyEvent?) = original.dispatchKeyShortcutEvent(event)
+        override fun dispatchTouchEvent(event: android.view.MotionEvent?) = original.dispatchTouchEvent(event)
+        override fun dispatchTrackballEvent(event: android.view.MotionEvent?) = original.dispatchTrackballEvent(event)
+        override fun dispatchGenericMotionEvent(event: android.view.MotionEvent?) = original.dispatchGenericMotionEvent(event)
+        override fun dispatchPopulateAccessibilityEvent(event: android.view.accessibility.AccessibilityEvent?) = original.dispatchPopulateAccessibilityEvent(event)
+        override fun onCreatePanelView(featureId: Int) = original.onCreatePanelView(featureId)
+        override fun onCreatePanelMenu(featureId: Int, menu: android.view.Menu) = original.onCreatePanelMenu(featureId, menu)
+        override fun onPreparePanel(featureId: Int, view: android.view.View?, menu: android.view.Menu) = original.onPreparePanel(featureId, view, menu)
+        override fun onMenuOpened(featureId: Int, menu: android.view.Menu) = original.onMenuOpened(featureId, menu)
+        override fun onMenuItemSelected(featureId: Int, item: android.view.MenuItem) = original.onMenuItemSelected(featureId, item)
+        override fun onWindowAttributesChanged(attrs: android.view.WindowManager.LayoutParams?) = original.onWindowAttributesChanged(attrs)
+        override fun onContentChanged() = original.onContentChanged()
+        override fun onWindowFocusChanged(hasFocus: Boolean) = original.onWindowFocusChanged(hasFocus)
+        override fun onAttachedToWindow() = original.onAttachedToWindow()
+        override fun onDetachedFromWindow() = original.onDetachedFromWindow()
+        override fun onPanelClosed(featureId: Int, menu: android.view.Menu) = original.onPanelClosed(featureId, menu)
+        override fun onSearchRequested() = original.onSearchRequested()
+        override fun onSearchRequested(searchEvent: android.view.SearchEvent?) = original.onSearchRequested(searchEvent)
+        override fun onWindowStartingActionMode(callback: android.view.ActionMode.Callback?) = original.onWindowStartingActionMode(callback)
+        override fun onWindowStartingActionMode(callback: android.view.ActionMode.Callback?, type: Int) = original.onWindowStartingActionMode(callback, type)
+        override fun onActionModeStarted(mode: android.view.ActionMode?) = original.onActionModeStarted(mode)
+        override fun onActionModeFinished(mode: android.view.ActionMode?) = original.onActionModeFinished(mode)
+    }
+
     @ReactMethod
     fun trigger(promise: Promise) {
+        Log.d(TAG, "trigger() called. AIDL bound: ${scanInterface != null}")
         try {
-            val intent = Intent("com.sunmi.scanner.ACTION_SCAN")
-            reactContext.sendBroadcast(intent)
+            if (scanInterface != null) {
+                // Strategy 1: Direct AIDL scan() call
+                try {
+                    scanInterface?.scan()
+                    Log.d(TAG, "AIDL scan() called successfully")
+                    promise.resolve(true)
+                    return
+                } catch (e: Exception) {
+                    Log.w(TAG, "AIDL scan() failed: ${e.message}")
+                }
+
+                // Strategy 2: sendKeyEvent with Sunmi scan key codes
+                val scanKeyCodes = intArrayOf(520, 521, KeyEvent.KEYCODE_F9, KeyEvent.KEYCODE_F10)
+                for (keyCode in scanKeyCodes) {
+                    try {
+                        scanInterface?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                        Thread.sleep(50)
+                        scanInterface?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                        Log.d(TAG, "sendKeyEvent keyCode=$keyCode sent")
+                        promise.resolve(true)
+                        return
+                    } catch (e: Exception) {
+                        Log.w(TAG, "sendKeyEvent keyCode=$keyCode failed: ${e.message}")
+                    }
+                }
+            }
+
+            // Strategy 3: Broadcast intents (Fallback)
+            Log.d(TAG, "Falling back to broadcasts")
+            reactContext.sendBroadcast(Intent("com.sunmi.scanner.ACTION_SCAN").setPackage("com.sunmi.scanner"))
+            reactContext.sendBroadcast(Intent("com.sunmi.scanner.ACTION_START_SCAN").setPackage("com.sunmi.scanner"))
+            reactContext.sendBroadcast(Intent("com.sunmi.scanner.ACTION_SCAN"))
+            
+            // Zebra
+            val zebraIntent = Intent("com.symbol.datawedge.api.ACTION")
+            zebraIntent.putExtra("com.symbol.datawedge.api.SOFT_SCAN_TRIGGER", "START_SCANNING")
+            reactContext.sendBroadcast(zebraIntent)
+            
+            promise.resolve(true)
+        } catch (e: Throwable) {
+            Log.e(TAG, "trigger() crashed: ${e.message}")
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun stopTrigger(promise: Promise) {
+        try {
+            // Strategy 1: AIDL sendKeyEvent (ACTION_DOWN stops scanning)
+            if (scanInterface != null) {
+                try {
+                    val keyEvent = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_1)
+                    scanInterface?.sendKeyEvent(keyEvent)
+                } catch (e: Exception) {
+                    Log.w(TAG, "sendKeyEvent(STOP) failed: ${e.message}")
+                }
+                try {
+                    scanInterface?.stop()
+                } catch (e: Exception) {
+                    Log.w(TAG, "AIDL stop() failed: ${e.message}")
+                }
+            }
+
+            // Strategy 2: Broadcast
+            reactContext.sendBroadcast(Intent("com.sunmi.scanner.ACTION_STOP").setPackage("com.sunmi.scanner"))
+            reactContext.sendBroadcast(Intent("com.sunmi.scanner.ACTION_STOP_SCAN").setPackage("com.sunmi.scanner"))
+            reactContext.sendBroadcast(Intent("com.sunmi.scanner.ACTION_STOP"))
+            
+            // Zebra: SOFT_SCAN_TRIGGER
+            val zebraIntent = Intent("com.symbol.datawedge.api.ACTION")
+            zebraIntent.putExtra("com.symbol.datawedge.api.SOFT_SCAN_TRIGGER", "STOP_SCANNING")
+            reactContext.sendBroadcast(zebraIntent)
+            
             promise.resolve(true)
         } catch (e: Throwable) {
             promise.resolve(false)

@@ -56,6 +56,7 @@ declare module "@amrshbib/react-native-barcode-laser" {
     stop(): Promise<boolean>;
     isStarted(): boolean;
     trigger(): Promise<boolean>;
+    stopTrigger(): Promise<boolean>;
     beep(): Promise<boolean>;
     vibrate(durationMs?: number): Promise<boolean>;
     getDeviceInfo(): Promise<DeviceInfo>;
@@ -80,6 +81,8 @@ declare module "@amrshbib/react-native-barcode-laser" {
     start(): Promise<boolean>;
     stop(): Promise<boolean>;
     trigger(): Promise<boolean>;
+    stopTrigger(): Promise<boolean>;
+    scan(): Promise<ScanEvent>;
     beep(): Promise<boolean>;
     vibrate(durationMs?: number): Promise<boolean>;
     injectScan(data: string, type?: string | null): Promise<boolean>;
